@@ -51,8 +51,8 @@ jobs:
                   applicationId = "com.focora.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 2
+                  versionName = "2.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -65,6 +65,15 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <queries>
+                  <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+                  <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /></intent>
+              </queries>
               <application android:label="Focora AI Pro" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
@@ -73,6 +82,9 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <service android:name=".BlockService" android:exported="false" android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-chosen app blocking during study" />
+                  </service>
               </application>
           </manifest>
           EOF
@@ -81,24 +93,210 @@ jobs:
           package com.focora.app
 
           import android.app.Activity
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.net.Uri
+          import android.os.Build
           import android.os.Bundle
-          import android.webkit.WebChromeClient
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
+          import android.provider.Settings
+          import android.webkit.*
+          import org.json.JSONArray
+          import org.json.JSONObject
 
           class MainActivity : Activity() {
+              private lateinit var web: WebView
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val web = WebView(this)
+                  web = WebView(this)
                   web.settings.javaScriptEnabled = true
                   web.settings.domStorageEnabled = true
-                  web.webViewClient = WebViewClient()
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "file"
+                  }
                   web.webChromeClient = WebChromeClient()
+                  web.addJavascriptInterface(Bridge(this), "Android")
                   setContentView(web)
                   web.loadUrl("file:///android_asset/index.html")
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+              }
+              override fun onResume() {
+                  super.onResume()
+                  BlockService.sync(this)
+                  web.evaluateJavascript("if(window.refreshNative)refreshNative()", null)
+              }
+          }
+
+          class Bridge(private val a: Activity) {
+              private val s get() = Rules.prefs(a)
+              private fun save(change: SharedPreferences.Editor.() -> Unit) {
+                  s.edit().apply(change).apply()
+                  BlockService.sync(a)
+              }
+              @JavascriptInterface fun status(): String {
+                  val pm = a.packageManager
+                  val used = if (Rules.hasUsage(a)) Rules.usage(a) else emptyMap<String, Long>()
+                  val skip = Rules.safeApps(a)
+                  val launchable = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val apps = pm.queryIntentActivities(launchable, 0)
+                      .distinctBy { it.activityInfo.packageName }
+                      .filter { it.activityInfo.packageName !in skip }
+                      .map {
+                          val p = it.activityInfo.packageName
+                          JSONObject().put("pkg", p).put("name", it.loadLabel(pm).toString())
+                              .put("min", (used[p] ?: 0L) / 60000)
+                              .put("blocked", s.contains("limit:$p")).put("limit", s.getInt("limit:$p", 0))
+                      }
+                      .sortedByDescending { it.getLong("min") }
+                  val left = (s.getLong("pause", 0L) - System.currentTimeMillis() + 59999) / 60000
+                  return JSONObject().put("usage", Rules.hasUsage(a)).put("overlay", Settings.canDrawOverlays(a))
+                      .put("focusOnly", s.getBoolean("focusOnly", false)).put("paused", if (left > 0) left else 0L)
+                      .put("apps", JSONArray(apps)).toString()
+              }
+              @JavascriptInterface fun open(which: String) {
+                  val me = Uri.parse("package:" + a.packageName)
+                  a.startActivity(when (which) {
+                      "usage" -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                      "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me)
+                      else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me)
+                  })
+              }
+              @JavascriptInterface fun block(p: String, on: Boolean) = save { if (on) putInt("limit:$p", 0) else remove("limit:$p") }
+              @JavascriptInterface fun limit(p: String, min: Int) = save { putInt("limit:$p", min) }
+              @JavascriptInterface fun focusOnly(on: Boolean) = save { putBoolean("focusOnly", on) }
+              @JavascriptInterface fun focusUntil(t: Double) { s.edit().putLong("focusUntil", t.toLong()).apply() }
+              @JavascriptInterface fun pause(min: Int) = save { putLong("pause", System.currentTimeMillis() + min * 60000L) }
+              @JavascriptInterface fun clear() = save { clear() }
+          }
+          EOF
+
+          cat > app/src/main/java/com/focora/app/BlockService.kt <<'EOF'
+          package com.focora.app
+
+          import android.app.*
+          import android.app.usage.UsageEvents
+          import android.app.usage.UsageStatsManager
+          import android.content.Context
+          import android.content.Intent
+          import android.os.*
+          import android.provider.Settings
+          import android.telecom.TelecomManager
+          import android.widget.Toast
+          import java.util.Calendar
+
+          object Rules {
+              fun prefs(c: Context) = c.getSharedPreferences("focora", Context.MODE_PRIVATE)
+
+              @Suppress("DEPRECATION")
+              fun hasUsage(c: Context) = c.getSystemService(AppOpsManager::class.java)
+                  .checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName) == AppOpsManager.MODE_ALLOWED
+
+              fun ready(c: Context) = hasUsage(c) && Settings.canDrawOverlays(c)
+
+              fun home(c: Context): String? = c.packageManager
+                  .resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+
+              // Never blocked, so there is always a way out
+              fun safeApps(c: Context): Set<String> = setOfNotNull(c.packageName, "com.android.settings", "com.android.systemui",
+                  home(c), c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage)
+
+              // Foreground time per app since midnight. Event 1 = opened, 2 = left
+              fun usage(c: Context): Map<String, Long> {
+                  val start = Calendar.getInstance().apply {
+                      set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+                  }.timeInMillis
+                  val now = System.currentTimeMillis()
+                  val open = HashMap<String, Long>()
+                  val total = HashMap<String, Long>()
+                  val events = c.getSystemService(UsageStatsManager::class.java).queryEvents(start, now)
+                  val e = UsageEvents.Event()
+                  while (events.getNextEvent(e)) {
+                      if (e.eventType == 1) open[e.packageName] = e.timeStamp
+                      else if (e.eventType == 2) open.remove(e.packageName)?.let { total[e.packageName] = (total[e.packageName] ?: 0L) + e.timeStamp - it }
+                  }
+                  for ((p, t) in open) total[p] = (total[p] ?: 0L) + now - t
+                  return total
+              }
+          }
+
+          class BlockService : Service() {
+              companion object {
+                  fun sync(c: Context) {
+                      val i = Intent(c, BlockService::class.java)
+                      if (Rules.ready(c) && Rules.prefs(c).all.keys.any { it.startsWith("limit:") }) c.startForegroundService(i)
+                      else c.stopService(i)
+                  }
+              }
+
+              private val handler = Handler(Looper.getMainLooper())
+              private var current = ""
+              private var last = System.currentTimeMillis() - 60000
+              private val tick = object : Runnable {
+                  override fun run() { check(); handler.postDelayed(this, 1000) }
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+
+              override fun onCreate() {
+                  super.onCreate()
+                  getSystemService(NotificationManager::class.java)
+                      .createNotificationChannel(NotificationChannel("focora", "App blocker", NotificationManager.IMPORTANCE_LOW))
+                  val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                  startForeground(1, Notification.Builder(this, "focora").setContentTitle("Focora blocker is on")
+                      .setSmallIcon(android.R.drawable.ic_lock_lock).setContentIntent(open).build())
+                  handler.post(tick)
+              }
+
+              override fun onDestroy() {
+                  handler.removeCallbacks(tick)
+                  super.onDestroy()
+              }
+
+              private fun check() {
+                  if (!Rules.ready(this) || !getSystemService(PowerManager::class.java).isInteractive) return
+                  val now = System.currentTimeMillis()
+                  val events = getSystemService(UsageStatsManager::class.java).queryEvents(last - 2000, now)
+                  val e = UsageEvents.Event()
+                  while (events.getNextEvent(e)) if (e.eventType == 1) current = e.packageName
+                  last = now
+                  val s = Rules.prefs(this)
+                  if (!s.contains("limit:$current") || current in Rules.safeApps(this)) return
+                  if (now < s.getLong("pause", 0L)) return
+                  if (s.getBoolean("focusOnly", false) && now >= s.getLong("focusUntil", 0L)) return
+                  val limit = s.getInt("limit:$current", 0)
+                  if (limit > 0 && (Rules.usage(this)[current] ?: 0L) < limit * 60000L) return
+                  startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  Toast.makeText(this, "Blocked by Focora. Open Focora to pause.", Toast.LENGTH_SHORT).show()
               }
           }
           EOF
+
+          cat > app/src/main/assets/native.js <<'EOF'
+          if (window.Android) {
+            const info = () => JSON.parse(Android.status());
+            const on = ok => ok ? '✅ On' : '❌ Off';
+            views.Blocker = () => { const s = info(); return `<h1>App blocker</h1>
+              <div class="card">Before you turn these on: <b>Usage access</b> lets Focora see which app is open and for how long. <b>Display over other apps</b> lets Focora send you to the home screen from a blocked app. Focora does not read what is on your screen, and this data stays on your tablet.
+              <div class="row"><button data-a="nOpen" data-v="usage">Usage access: ${on(s.usage)}</button><button data-a="nOpen" data-v="overlay">Display over other apps: ${on(s.overlay)}</button></div>
+              <p class="m">Switch greyed out? Open app info, tap ⋮, then Allow restricted settings.</p><button data-a="nOpen" data-v="info">Open app info</button></div>
+              <div class="card row"><span class="x">${!(s.usage && s.overlay) ? 'Blocking is off until both are on' : s.paused ? 'Paused for ' + s.paused + ' more min' : 'Blocking is ready'}</span><button class="go" data-a="nPause">${s.paused ? 'Resume now' : 'Emergency pause 15 min'}</button><button data-a="nClear">Remove all blocks</button></div>
+              <label class="card row"><input type="checkbox" data-focus ${s.focusOnly ? 'checked' : ''}> Block only while a focus timer is running</label>
+              ${s.apps.map(a => `<div class="card row"><span class="x">${esc(a.name)}<br><small class="m">${s.usage ? a.min + ' min today' : ''}</small></span>${a.blocked ? `<label>Daily limit in min (0 = always block)<br><input type="number" min="0" style="width:90px" data-limit="${esc(a.pkg)}" value="${+a.limit}"></label>` : ''}<button class="${a.blocked ? 'go' : ''}" data-a="nBlock" data-v="${esc(a.pkg)}">${a.blocked ? 'Unblock' : 'Block'}</button></div>`).join('')}`; };
+            acts.nOpen = v => Android.open(v);
+            acts.nPause = () => Android.pause(info().paused ? 0 : 15);
+            acts.nClear = () => Android.clear();
+            acts.nBlock = p => Android.block(p, !info().apps.find(a => a.pkg === p).blocked);
+            document.addEventListener('change', e => { const d = e.target.dataset;
+              if (d.limit) Android.limit(d.limit, Math.max(0, parseInt(e.target.value) || 0));
+              else if ('focus' in d) Android.focusOnly(e.target.checked); });
+            setInterval(() => { const t = S.timer, run = t.start && (t.mode !== 'pomo' || t.phase === 'focus');
+              Android.focusUntil(run ? Date.now() + (total() ? total() - elapsed() : 864e5) : 0); }, 1000);
+            window.refreshNative = () => { if (page === 'Blocker') render(); };
+            render();
+          }
+          EOF
+
+          sed -i 's#</body>#<script src="native.js"></script></body>#' app/src/main/assets/index.html
       - name: Build APK
         run: gradle assembleDebug --no-daemon
       - name: Publish APK to Releases
