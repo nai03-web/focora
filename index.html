@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Focora AI Pro</title>
+<meta name="claude:search" content="A dark violet productivity app with countdown, stopwatch and Pomodoro timers. Plan tasks, track habits, keep a blocklist and see weekly focus charts. An AI coach and study planner help with daily goals.">
+<style>
+:root{color-scheme:dark;--bg:#090914;--card:#121226;--p:#8B5CF6;--s:#6366F1;--a:#A78BFA;--t:#F8FAFC;--m:#94A3B8;--l:#ffffff14;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 80% 0,#2a1760 0,var(--bg) 45%) fixed var(--bg);color:var(--t);font:15px/1.5 system-ui,sans-serif}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;overflow-x:auto;background:var(--card);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));z-index:2}
+main{max-width:900px;margin:auto;padding:20px 16px 90px}
+@media(min-width:760px){nav{top:0;right:auto;width:190px;flex-direction:column;padding:20px 10px}main{margin-left:max(190px,calc(50% - 355px));padding:28px}}
+button,input,select{font:inherit;color:var(--t);background:#1b1b36;border:1px solid var(--l);border-radius:10px;padding:9px 13px;min-width:0}
+button{cursor:pointer}
+.go,nav .on{background:linear-gradient(120deg,var(--p),var(--s))}
+nav button{border:0;background:none;white-space:nowrap;text-align:left}
+.card{background:#121226cc;border:1px solid var(--l);border-radius:18px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.grid .card{margin:0}
+.big{font-size:28px;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.row .x{flex:1;min-width:120px}
+.m{color:var(--m)}
+#ring{width:min(280px,80vw);aspect-ratio:1;border-radius:50%;margin:16px auto;display:grid;place-content:center;text-align:center}
+#ring:before{content:"";grid-area:1/1;width:min(256px,73vw);aspect-ratio:1;border-radius:50%;background:var(--bg)}
+#ring div{grid-area:1/1;align-self:center;z-index:1}
+#time{font-size:52px;font-weight:200;font-variant-numeric:tabular-nums}
+.bars{display:flex;align-items:flex-end;gap:8px;height:160px}
+.bars div{flex:1;text-align:center;font-size:12px}
+.bars i{display:block;background:linear-gradient(var(--a),var(--s));border-radius:6px 6px 0 0}
+#toast{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:12px;background:var(--p);padding:10px 16px;border-radius:12px;z-index:3}
+#toast:empty{display:none}
+</style>
+</head>
+<body>
+<nav></nav><main></main><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s), KEY='focora1';
+const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()-n);return d.toLocaleDateString('en-CA')};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fresh=()=>({goal:120,cfg:{focus:25,short:5,long:15,cycles:4,count:30},
+ timer:{mode:'pomo',phase:'focus',cycle:1,start:0,acc:0},
+ sessions:[1,2,3,4,5,6].map(i=>({d:day(i),min:[50,75,25,100,60,90][i-1],demo:1})),
+ tasks:[{id:1,title:'Physics: revise chapter 3',due:day(-2),pri:1,done:0}],
+ habits:[{id:1,name:'Read 20 minutes',log:[]}],sites:['youtube.com/shorts']});
+let S=fresh(),page='Dashboard',editing=0,audio;
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const toast=m=>{$('#toast').textContent=m;setTimeout(()=>$('#toast').textContent='',3000)};
+const mins=d=>S.sessions.filter(x=>x.d===d).reduce((a,x)=>a+x.min,0);
+const real=()=>S.sessions.filter(x=>!x.demo);
+const xp=()=>real().reduce((a,x)=>a+x.min,0)+S.tasks.filter(t=>t.done).length*20+S.habits.reduce((a,h)=>a+h.log.length*10,0);
+const streak=()=>{const has=i=>real().some(x=>x.d===day(i));let i=has(0)?0:1,n=0;while(has(i)){n++;i++}return n};
+const elapsed=()=>S.timer.acc+(S.timer.start?Date.now()-S.timer.start:0);
+const total=()=>{const t=S.timer,c=S.cfg;return t.mode==='watch'?0:(t.mode==='count'?c.count:c[t.phase])*60000};
+const log=ms=>{const min=Math.floor(ms/60000);if(min>0)S.sessions.push({d:day(),min,note:S.note||''})};
+const fmt=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [s/3600|0,(s/60|0)%60,s%60].filter((v,i)=>i||v).map(v=>String(v).padStart(2,'0')).join(':')};
+function finish(){const t=S.timer,over=elapsed()-total(),was=t.phase;
+ if(t.mode==='count'){log(total());t.start=0;t.acc=0}
+ else{if(was==='focus'){log(total());t.phase=t.cycle>=S.cfg.cycles?'long':'short'}
+  else{t.cycle=was==='long'?1:t.cycle+1;t.phase='focus'}
+  t.acc=0;t.start=Date.now()-Math.min(over,1000)}
+ save();toast(was==='focus'?'Focus session complete':'Break over');beep();render()}
+function beep(){try{const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.start();o.stop(c.currentTime+.25)}catch(e){}}
+function noise(){if(audio){audio.close();audio=0;return}
+ audio=new AudioContext();const b=audio.createBuffer(1,audio.sampleRate*4,audio.sampleRate),d=b.getChannelData(0);let l=0;
+ for(let i=0;i<d.length;i++){l=(l+.02*(Math.random()*2-1))/1.02;d[i]=l*2}
+ const s=audio.createBufferSource();s.buffer=b;s.loop=true;s.connect(audio.destination);s.start()}
+const card=(l,v)=>`<div class="card"><div class="m">${l}</div><div class="big">${v}</div></div>`;
+const chart=()=>{const a=[6,5,4,3,2,1,0].map(i=>[day(i),mins(day(i))]),mx=Math.max(S.goal,...a.map(x=>x[1]));
+ return `<div class="card"><b>Last 7 days (minutes)</b>${S.sessions.some(x=>x.demo)?'<div class="m">Includes sample demo data</div>':''}<div class="bars">${a.map(([d,v])=>`<div>${v}<i style="height:${v/mx*110}px"></i>${new Date(d+'T12:00').toLocaleDateString('en',{weekday:'short'})}</div>`).join('')}</div></div>`};
+const sorted=()=>[...S.tasks].sort((a,b)=>a.done-b.done||a.pri-b.pri||(a.due||'9').localeCompare(b.due||'9'));
+const views={
+Dashboard(){const m=mins(day()),left=S.tasks.filter(t=>!t.done),g=Math.min(100,Math.round(m/S.goal*100));
+ return `<h1>Welcome back</h1><p class="m">${new Date().toDateString()}. ${S.timer.start?'A timer is running.':'No timer running.'}</p>
+ <div class="grid">${card('Focus today',m+' min')}${card('Daily goal',g+'%')}${card('Streak',streak()+' days')}${card('Tasks left',left.length)}</div>
+ <button class="go" data-a="quick">Start a focus session</button><p>Next task: ${left.length?esc(sorted()[0].title):'none, add one in Planner'}</p>${chart()}`},
+Focus(){const t=S.timer,c=S.cfg;return `<h1>Focus</h1><div class="row">${[['pomo','Pomodoro'],['count','Countdown'],['watch','Stopwatch']].map(([k,n])=>`<button class="${t.mode===k?'go':''}" data-a="mode" data-v="${k}">${n}</button>`).join('')}</div>
+ <div id="ring"><div><div id="time"></div><div class="m">${t.mode==='pomo'?({focus:'Focus',short:'Short break',long:'Long break'})[t.phase]+', cycle '+t.cycle+' of '+c.cycles:''}</div></div></div>
+ <div class="row" style="justify-content:center"><button class="go" data-a="toggle">${t.start?'Pause':t.acc?'Resume':'Start'}</button><button data-a="reset">${t.mode==='watch'?'Save and reset':'Reset'}</button><button data-a="noise">Brown noise on/off</button></div>
+ <div class="row"><input class="x" id="note" placeholder="Session note or goal" value="${esc(S.note||'')}"></div>
+ <div class="card"><b>Durations (minutes)</b><div class="row">${Object.keys(c).map(k=>`<label>${({focus:'Focus',short:'Short break',long:'Long break',cycles:'Cycles',count:'Countdown'})[k]}<br><input type="number" min="1" max="600" style="width:100px" data-cfg="${k}" value="${c[k]}"></label>`).join('')}</div></div>
+ <div class="card"><b>Your recent sessions</b>${real().slice(-5).reverse().map(x=>`<div>${x.d}, ${x.min} min ${esc(x.note||'')}</div>`).join('')||'<div class="m">Finish a session to see it here.</div>'}</div>`},
+Planner(){const e=S.tasks.find(t=>t.id===editing)||{title:'',due:day(),pri:2};
+ return `<h1>Study planner</h1><div class="card row"><input class="x" id="tt" placeholder="Subject and task" value="${esc(e.title)}"><input type="date" id="td" value="${e.due}"><select id="tp">${['High','Medium','Low'].map((n,i)=>`<option value="${i+1}" ${e.pri==i+1?'selected':''}>${n}</option>`).join('')}</select><button class="go" data-a="addT">${editing?'Save task':'Add task'}</button></div>
+ ${sorted().map((t,i)=>`<div class="card row"><input type="checkbox" aria-label="Done" data-done="${t.id}" ${t.done?'checked':''}><span class="x">${t.done?`<s>${esc(t.title)}</s>`:esc(t.title)}<br><small class="m">${['High','Medium','Low'][t.pri-1]} priority, due ${t.due||'anytime'}${!t.done&&t.due&&t.due<day()?', overdue':''}${!t.done&&i<3?', suggested for today':''}</small></span><button data-a="editT" data-v="${t.id}">Edit</button><button data-a="delT" data-v="${t.id}">Delete</button></div>`).join('')||'<p class="m">No tasks yet.</p>'}`},
+Habits(){return `<h1>Habits</h1><div class="row"><input class="x" id="hn" placeholder="New habit"><button class="go" data-a="addH">Add habit</button></div>${S.habits.map(h=>`<div class="card row"><span class="x">${esc(h.name)}<br><small class="m">${h.log.length} days completed</small></span><button class="${h.log.includes(day())?'go':''}" data-a="tick" data-v="${h.id}">${h.log.includes(day())?'Done today':'Mark done'}</button><button data-a="delH" data-v="${h.id}">Delete</button></div>`).join('')}`},
+Blocker(){return `<h1>App and website blocker</h1><div class="card">Status: <b>not active</b>. A web page cannot block apps or sites. This list is saved for the future Android app.</div>
+ <div class="row"><input class="x" id="site" placeholder="example.com"><button class="go" data-a="addS">Add to blocklist</button></div>${S.sites.map((s,i)=>`<div class="card row"><span class="x">${esc(s)}</span><button data-a="delS" data-v="${i}">Remove</button></div>`).join('')}`},
+Analytics(){const x=xp(),r=real(),done=S.tasks.filter(t=>t.done).length;
+ return `<h1>Analytics and achievements</h1><div class="grid">${card('Level',1+(x/200|0))}${card('XP',x)}${card('Sessions',r.length)}${card('Tasks done',done+'/'+S.tasks.length)}</div>${chart()}
+ <div class="card"><b>Badges</b>${[['First session',r.length],['Three-day streak',streak()>=3],['Ten hours focused',r.reduce((a,s)=>a+s.min,0)>=600]].map(([n,ok])=>`<div>${ok?'🏆':'🔒'} ${n}</div>`).join('')}</div>`},
+Settings(){return `<h1>Settings</h1><div class="card"><label>Daily goal (minutes) <input type="number" min="1" data-goal value="${S.goal}"></label><p class="m">Data stays in this browser.</p><div class="row"><button data-a="demo">Remove demo sessions</button><button data-a="export">Show my data</button></div><textarea id="out" hidden readonly style="width:100%;height:160px"></textarea></div>`}
+};
+function render(){$('nav').innerHTML=Object.keys(views).map(v=>`<button class="${v===page?'on':''}" data-a="nav" data-v="${v}">${v}</button>`).join('');$('main').innerHTML=views[page]();paint()}
+function paint(){const t=S.timer,T=total(),e=elapsed();if(t.start&&T&&e>=T)return finish();
+ if(page==='Focus'){$('#time').textContent=fmt(T?T-e+999:e);$('#ring').style.background=`conic-gradient(var(--p) ${T?e/T*360:e/1000%60*6}deg,var(--card) 0)`}}
+const val=id=>$('#'+id).value.trim();
+const acts={
+ nav:v=>{page=v;editing=0},quick:()=>{page='Focus';if(!S.timer.start)S.timer.start=Date.now()},
+ toggle:()=>{const t=S.timer;if(t.start){t.acc=elapsed();t.start=0}else t.start=Date.now()},
+ reset:()=>{if(S.timer.mode==='watch')log(elapsed());Object.assign(S.timer,{start:0,acc:0,phase:'focus',cycle:1})},
+ mode:v=>{if(S.timer.mode==='watch')log(elapsed());S.timer={mode:v,phase:'focus',cycle:1,start:0,acc:0}},
+ noise,
+ addT:()=>{const title=val('tt');if(!title)return toast('Enter a task name');const data={title,due:val('td'),pri:+val('tp')},t=S.tasks.find(x=>x.id===editing);t?Object.assign(t,data):S.tasks.push({id:Date.now(),done:0,...data});editing=0},
+ editT:v=>editing=+v,delT:v=>{S.tasks=S.tasks.filter(t=>t.id!=v);editing=0},
+ addH:()=>val('hn')?S.habits.push({id:Date.now(),name:val('hn'),log:[]}):toast('Enter a habit name'),
+ tick:v=>{const h=S.habits.find(x=>x.id==v),d=day();h.log=h.log.includes(d)?h.log.filter(x=>x!==d):[...h.log,d]},
+ delH:v=>S.habits=S.habits.filter(h=>h.id!=v),
+ addS:()=>/^[^\s]+\.[^\s]+$/.test(val('site'))?S.sites.push(val('site')):toast('Enter a site like example.com'),
+ delS:v=>S.sites.splice(v,1),
+ demo:()=>{S.sessions=real();toast('Demo sessions removed')}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+ if(a==='export'){const o=$('#out');o.hidden=false;o.value=JSON.stringify(S,null,2);return o.select()}
+ acts[a](b.dataset.v);save();if(a!=='noise')render()});
+document.addEventListener('input',e=>{if(e.target.id==='note'){S.note=e.target.value;save()}});
+document.addEventListener('change',e=>{const d=e.target.dataset,n=Math.max(1,Math.round(+e.target.value)||1);
+ if(d.cfg)S.cfg[d.cfg]=n;else if('goal'in d)S.goal=n;else if(d.done)S.tasks.find(t=>t.id==d.done).done=e.target.checked?1:0;else return;save();render()});
+let ai=null,busy=false,want={min:120,start:'17:00',goal:''};
+window.claude?.use('sample').then(s=>{ai=s;if(page.startsWith('AI'))render()});
+const chat=()=>S.chat||=[], plan=()=>S.plan||=[];
+const mode=()=>`<p class="m">${ai?'Live AI. Your tasks, habits and focus time are sent to Claude.':'Demo mode: simple built-in suggestions, not real AI.'}</p>`;
+const open=()=>sorted().filter(t=>!t.done);
+const week=()=>[0,1,2,3,4,5,6].map(i=>({date:day(i),min:real().filter(x=>x.d===day(i)).reduce((a,x)=>a+x.min,0)}));
+const ctx=()=>JSON.stringify({today:day(),dailyGoalMin:S.goal,focus:week(),streak:streak(),tasks:open().slice(0,20).map(t=>({title:t.title,due:t.due,priority:['high','medium','low'][t.pri-1]})),doneTasks:S.tasks.filter(t=>t.done).length,habits:S.habits.map(h=>({name:h.name,daysDone:h.log.length,doneToday:h.log.includes(day())}))});
+function demoReply(q){const total=week().reduce((a,x)=>a+x.min,0),next=open()[0];
+ return /report|week|progress/i.test(q)?`Last 7 days: ${total} focus minutes. Streak: ${streak()} days. Tasks done: ${S.tasks.filter(t=>t.done).length}.`:`${next?'Start with "'+next.title+'".':'Add one task in Planner first.'} Do 25 minutes of focus, then take a 5 minute break.`}
+async function send(q){q=q.trim();if(busy)return toast('Please wait for the reply');if(!q)return toast('Type a message');
+ busy=true;const c=chat();c.push({role:'user',content:q});save();render();let a;
+ try{if(!ai)a=demoReply(q);else{const r=await ai(`You are the productivity coach in the Focora app. Reply in the user's language (Hinglish if they use it), in under 120 words, in plain text. Set small achievable goals and encourage consistency. Use only the data given and never invent statistics.\nDATA: ${ctx()}\nCHAT:\n${c.slice(-10).map(m=>m.role+': '+m.content).join('\n')}`,{cache:false,onText:({text})=>{const e=$('#stream');if(e)e.textContent=text}});a=r.text}}
+ catch(e){a='AI could not reply ('+(e.code||'error')+'). Please try again later.'}
+ c.push({role:'assistant',content:a});busy=false;save();render()}
+async function makePlan(){if(busy)return toast('Please wait');
+ want={min:Math.min(720,Math.max(25,+val('pm')||120)),start:val('ps')||'17:00',goal:val('pg')};
+ if(!open().length&&!want.goal)return toast('Add a task or write a study goal');
+ busy=true;render();let rows;
+ try{if(ai)rows=await ai.json(`Make a realistic study plan for today starting ${want.start}, ${want.min} minutes in total, with focus blocks and short breaks. Goal: ${want.goal||'none'}. DATA: ${ctx()}\nReply with only a JSON array of {"time":"HH:MM","task":string,"min":number}. Write tasks in the language of the goal.`,{cache:false});
+  else{const names=want.goal?[want.goal]:open().map(t=>t.title);let [h,m]=want.start.split(':').map(Number),at=h*60+m,left=want.min,i=0;rows=[];
+   while(left>=25){for(const [task,len] of [[names[i++%names.length],25],['Break',5]]){if(left<len)break;rows.push({time:String((at/60|0)%24).padStart(2,'0')+':'+String(at%60).padStart(2,'0'),task,min:len});at+=len;left-=len}}}
+  S.plan=rows.map(r=>({time:String(r.time),task:String(r.task),min:+r.min||25,done:0}))}
+ catch(e){toast('Could not make a plan. Try again.')}
+ busy=false;save();render()}
+async function split(){const t=S.tasks.find(x=>x.id==val('pt'));if(!t)return toast('Choose a task');if(busy)return toast('Please wait');busy=true;render();
+ try{const steps=ai?await ai.json(`Break this study task into 3 to 5 small steps, in the same language: ${JSON.stringify(t.title)}. Reply with only a JSON array of strings.`,{cache:false}):['Read and understand','Practise','Revise'];
+  steps.slice(0,5).forEach((s,i)=>S.tasks.push({id:Date.now()+i,title:t.title+': '+s,due:t.due,pri:t.pri,done:0}));toast('Steps added in Planner')}
+ catch(e){toast('Could not split the task. Try again.')}
+ busy=false;save();render()}
+const bubble=(who,text,id='')=>`<div class="card" style="white-space:pre-wrap"><small class="m">${who}</small><div ${id}>${esc(text)}</div></div>`;
+const tips=['What should I study today?','Give me my weekly report','Daily check-in: help me set a goal','How can I focus better?'];
+views['AI Coach']=()=>`<h1>AI coach</h1>${mode()}${chat().length?chat().map(m=>bubble(m.role==='user'?'You':'Coach',m.content)).join(''):bubble('Coach','Hi! I am your study coach. Ask me anything or pick a question below.')}${busy?bubble('Coach','Thinking...','id="stream"'):''}
+ <div class="row">${tips.map((t,i)=>`<button data-a="tip" data-v="${i}">${t}</button>`).join('')}</div>
+ <div class="row"><input class="x" id="q" placeholder="Type your message"><button class="go" data-a="send">Send</button><button data-a="clear">Clear chat</button></div>`;
+views['AI Plan']=()=>`<h1>AI study planner</h1>${mode()}<div class="card"><div class="row"><label>Minutes<br><input id="pm" type="number" value="${want.min}" style="width:100px"></label><label>Start time<br><input id="ps" type="time" value="${want.start}"></label></div>
+ <div class="row"><input class="x" id="pg" placeholder="Study goal (optional)" value="${esc(want.goal)}"><button class="go" data-a="mk">${busy?'Working...':'Make plan'}</button></div></div>
+ ${plan().map((r,i)=>`<div class="card row"><input type="checkbox" aria-label="Done" data-plan="${i}" data-f="done" ${r.done?'checked':''}><input type="time" data-plan="${i}" data-f="time" value="${esc(r.time)}"><input class="x" data-plan="${i}" data-f="task" value="${esc(r.task)}"><input type="number" style="width:80px" data-plan="${i}" data-f="min" value="${+r.min}"><button data-a="rmRow" data-v="${i}">Delete</button></div>`).join('')}
+ <div class="row"><button data-a="addRow">Add row</button></div>
+ <div class="card"><div class="row"><select class="x" id="pt">${open().map(t=>`<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select><button data-a="split">Break into steps</button></div><button data-a="move">Move overdue tasks to today</button></div>`;
+Object.assign(acts,{send:()=>send(val('q')),tip:i=>send(tips[i]),clear:()=>{if(!busy)S.chat=[]},mk:makePlan,split,
+ addRow:()=>plan().push({time:want.start,task:'New task',min:25,done:0}),rmRow:i=>plan().splice(i,1),
+ move:()=>{let n=0;S.tasks.forEach(t=>{if(!t.done&&t.due&&t.due<day()){t.due=day();n++}});toast(n+' tasks moved')}});
+document.addEventListener('change',e=>{const d=e.target.dataset;if(!d.plan)return;plan()[d.plan][d.f]=d.f==='done'?+e.target.checked:e.target.value;save()});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='q')send(e.target.value)});
+
+setInterval(paint,500);render();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="cloud.js"></script>
+</body>
+</html>
