@@ -42,6 +42,14 @@ nav .on{background:linear-gradient(120deg,var(--p),var(--s))}
 nav button{flex-direction:row;justify-content:flex-start;gap:10px;min-height:44px;flex-shrink:0;padding:8px 12px;font-size:15px}
 [data-a=more]{display:none}
 main{margin-left:max(190px,calc(50% - 355px));padding:28px}}
+.hero{background:linear-gradient(135deg,#7C3AED,#4338CA);text-align:center;border:0}
+.hero h2{margin:4px 0}
+.ring{width:170px;height:170px;border-radius:50%;margin:12px auto;display:grid;place-items:center}
+.ring div{width:142px;height:142px;border-radius:50%;background:#2e1a78;display:flex;flex-direction:column;justify-content:center}
+.ring b{font-size:34px}
+.hero button,.buy{display:inline-block;background:#fff;color:#3b1d8f;font-weight:700;border:0;border-radius:12px;padding:12px 26px;text-decoration:none}
+.xp{height:10px;background:#ffffff1a;border-radius:9px;margin:10px 0;overflow:hidden}
+.xp i{display:block;height:100%;background:linear-gradient(90deg,var(--a),#FDE68A)}
 </style>
 </head>
 <body>
@@ -83,10 +91,15 @@ const chart=()=>{const a=[6,5,4,3,2,1,0].map(i=>[day(i),mins(day(i))]),mx=Math.m
  return `<div class="card"><b>Last 7 days (minutes)</b>${S.sessions.some(x=>x.demo)?'<div class="m">Includes sample demo data</div>':''}<div class="bars">${a.map(([d,v])=>`<div>${v}<i style="height:${v/mx*110}px"></i>${new Date(d+'T12:00').toLocaleDateString('en',{weekday:'short'})}</div>`).join('')}</div></div>`};
 const sorted=()=>[...S.tasks].sort((a,b)=>a.done-b.done||a.pri-b.pri||(a.due||'9').localeCompare(b.due||'9'));
 const views={
-Dashboard(){const m=mins(day()),left=S.tasks.filter(t=>!t.done),g=Math.min(100,Math.round(m/S.goal*100));
- return `<h1>Welcome back</h1><p class="m">${new Date().toDateString()}. ${S.timer.start?'A timer is running.':'No timer running.'}</p>
- <div class="grid">${card('Focus today',m+' min')}${card('Daily goal',g+'%')}${card('Streak',streak()+' days')}${card('Tasks left',left.length)}</div>
- <button class="go" data-a="quick">Start a focus session</button><p>Next task: ${left.length?esc(sorted()[0].title):'none, add one in Planner'}</p>${chart()}`},
+Dashboard(){const m=mins(day()),left=sorted().filter(t=>!t.done),g=Math.min(100,Math.round(m/S.goal*100)),hr=new Date().getHours(),x=xp(),hb=S.habits.filter(y=>y.log.includes(day())).length;
+ const [hi,ic]=hr<5?['Late night focus','🌙']:hr<12?['Good morning','☀️']:hr<17?['Good afternoon','🌤️']:hr<21?['Good evening','🌆']:['Good night','🌙'];
+ return `<div class="row">${LOGO}<div class="x"><b style="font-size:22px">Focora</b><br><small class="m">Your Focus. Your Growth. Your Future.</small></div></div>
+ <div class="card hero"><h2>${hi} ${ic}</h2><p>${LINES[line%LINES.length]}</p>
+ <div class="ring" style="background:conic-gradient(#FDE68A ${g*3.6}deg,#ffffff30 0)"><div><b>${g}%</b><small>${m} of ${S.goal} min</small></div></div>
+ <button data-a="quick">▶ Start focus</button></div>
+ <div class="grid">${card('🔥 Streak',streak()+' days')}${card('📝 Tasks left',left.length)}${card('⭐ Level',1+(x/200|0))}${card('✅ Habits today',hb+'/'+S.habits.length)}</div>
+ <div class="card"><b>Level progress</b><div class="xp"><i style="width:${x%200/2}%"></i></div><small class="m">${200-x%200} XP to next level</small></div>
+ <div class="card"><b>🎯 Up next</b><p>${left.length?esc(left[0].title):'No tasks yet. Add one!'}</p><button data-a="nav" data-v="Planner">Open planner</button></div>${chart()}`},
 Focus(){const t=S.timer,c=S.cfg;return `<h1>Focus</h1><div class="row">${[['pomo','Pomodoro'],['count','Countdown'],['watch','Stopwatch']].map(([k,n])=>`<button class="${t.mode===k?'go':''}" data-a="mode" data-v="${k}">${n}</button>`).join('')}</div>
  <div id="ring"><div><div id="time"></div><div class="m">${t.mode==='pomo'?({focus:'Focus',short:'Short break',long:'Long break'})[t.phase]+', cycle '+t.cycle+' of '+c.cycles:''}</div></div></div>
  <div class="row" style="justify-content:center"><button class="go" data-a="toggle">${t.start?'Pause':t.acc?'Resume':'Start'}</button><button data-a="reset">${t.mode==='watch'?'Save and reset':'Reset'}</button><button data-a="noise">Brown noise on/off</button></div>
@@ -104,17 +117,27 @@ Analytics(){const x=xp(),r=real(),done=S.tasks.filter(t=>t.done).length;
  <div class="card"><b>Badges</b>${[['First session',r.length],['Three-day streak',streak()>=3],['Ten hours focused',r.reduce((a,s)=>a+s.min,0)>=600]].map(([n,ok])=>`<div>${ok?'🏆':'🔒'} ${n}</div>`).join('')}</div>`},
 Settings(){return `<h1>Settings</h1><div class="card"><label>Daily goal (minutes) <input type="number" min="1" data-goal value="${S.goal}"></label><p class="m">Data stays in this browser.</p><div class="row"><button data-a="demo">Remove demo sessions</button><button data-a="export">Show my data</button></div><textarea id="out" hidden readonly style="width:100%;height:160px"></textarea></div>`}
 };
+const WHOP='https://whop.com/jumpstart-labs-296c/studymax-ai-pro/';
+const VERIFY=''; // Cloudflare Worker ka URL yahan aayega
+const LOCKED=['AI Coach','AI Plan','Study Rooms'];
+const LOGO='<svg width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="Focora logo"><rect width="48" height="48" rx="13" fill="#6D4AE8"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M33.9 14.1A14 14 0 1 0 38 24"/><path d="M24 32V18M18 24l6-6 6 6"/></g><circle cx="36" cy="13" r="3" fill="#FDE68A"/></svg>';
+const LINES=['Small steps today, big results tomorrow.','One focused session beats an hour of scrolling.','Start with the hardest task while your mind is fresh.','Phone down, goals up.','You do not need a perfect day, just a started one.','Twenty five minutes is enough to begin.'];
+let line=Math.random()*LINES.length|0;
+const pro=()=>{try{return Date.now()-JSON.parse(localStorage.getItem('focora_pro')).t<7*864e5}catch(e){return false}};
+const locked=v=>LOCKED.includes(v)&&!pro();
+const paywall=()=>`<div class="card hero"><h2>🔒 ${page} is Premium</h2><p>Premium unlocks AI Coach, AI Plan and Study Rooms.</p><p><a class="buy" href="${WHOP}">Buy on Whop</a></p></div>
+<div class="card"><b>Already bought?</b><div class="row"><input class="x" id="lk" placeholder="Paste your license key"><button class="go" data-a="unlock">Unlock</button></div>${VERIFY?'':'<p class="m">Activation is not live yet. Please do not buy for now.</p>'}</div>`;
 const ICON={Dashboard:'🏠',Focus:'⏱️',Planner:'📝',Habits:'✅',Blocker:'🚫',Analytics:'📊',Settings:'⚙️','AI Coach':'🤖','AI Plan':'🧠','Study Rooms':'👥',Account:'👤'},MAIN=['Dashboard','Focus','Planner','Blocker'];
 let more=false;
-function drawNav(){const btn=v=>`<button class="${v===page?'on':''}" data-a="nav" data-v="${v}"><b>${ICON[v]||'•'}</b>${v}</button>`;
+function drawNav(){const btn=v=>`<button class="${v===page?'on':''}" data-a="nav" data-v="${v}"><b>${ICON[v]||'•'}</b>${v}${locked(v)?' 🔒':''}</button>`;
  $('nav').className=more?'open':'';
  $('nav').innerHTML=`<div class="menu">${Object.keys(views).filter(v=>!MAIN.includes(v)).map(btn).join('')}</div><div class="bar">${MAIN.map(btn).join('')}<button class="${MAIN.includes(page)?'':'on'}" data-a="more" aria-expanded="${more}"><b>${more?'✖️':'☰'}</b>More</button></div>`}
-function render(){drawNav();$('main').innerHTML=views[page]();paint()}
+function render(){drawNav();$('main').innerHTML=locked(page)?paywall():views[page]();paint()}
 function paint(){const t=S.timer,T=total(),e=elapsed();if(t.start&&T&&e>=T)return finish();
  if(page==='Focus'){$('#time').textContent=fmt(T?T-e+999:e);$('#ring').style.background=`conic-gradient(var(--p) ${T?e/T*360:e/1000%60*6}deg,var(--card) 0)`}}
 const val=id=>$('#'+id).value.trim();
 const acts={
- nav:v=>{page=v;editing=0;more=false},quick:()=>{page='Focus';if(!S.timer.start)S.timer.start=Date.now()},
+ nav:v=>{line++;page=v;editing=0;more=false},quick:()=>{page='Focus';if(!S.timer.start)S.timer.start=Date.now()},
  toggle:()=>{const t=S.timer;if(t.start){t.acc=elapsed();t.start=0}else t.start=Date.now()},
  reset:()=>{if(S.timer.mode==='watch')log(elapsed());Object.assign(S.timer,{start:0,acc:0,phase:'focus',cycle:1})},
  mode:v=>{if(S.timer.mode==='watch')log(elapsed());S.timer={mode:v,phase:'focus',cycle:1,start:0,acc:0}},
@@ -180,6 +203,11 @@ Object.assign(acts,{send:()=>send(val('q')),tip:i=>send(tips[i]),clear:()=>{if(!
 document.addEventListener('change',e=>{const d=e.target.dataset;if(!d.plan)return;plan()[d.plan][d.f]=d.f==='done'?+e.target.checked:e.target.value;save()});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='q')send(e.target.value)});
 
+async function verify(key){const r=await fetch(VERIFY+'?key='+encodeURIComponent(key));if(!r.ok)throw 0;const ok=(await r.json()).ok===true;
+ if(ok)localStorage.setItem('focora_pro',JSON.stringify({key,t:Date.now()}));else localStorage.removeItem('focora_pro');return ok}
+acts.unlock=async()=>{const key=val('lk');if(!VERIFY)return toast('Activation is not live yet');if(!key)return toast('Paste your license key');
+ try{toast(await verify(key)?'Premium unlocked 🎉':'This key is not valid')}catch(e){toast('Could not check. Try again with internet.')}render()};
+try{const p=JSON.parse(localStorage.getItem('focora_pro'));if(p&&VERIFY)verify(p.key).then(()=>render()).catch(()=>{})}catch(e){}
 setInterval(paint,500);render();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
