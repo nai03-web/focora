@@ -9,13 +9,10 @@
 :root{color-scheme:dark;--bg:#090914;--card:#121226;--p:#8B5CF6;--s:#6366F1;--a:#A78BFA;--t:#F8FAFC;--m:#94A3B8;--l:#ffffff14;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(circle at 80% 0,#2a1760 0,var(--bg) 45%) fixed var(--bg);color:var(--t);font:15px/1.5 system-ui,sans-serif}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;overflow-x:auto;background:var(--card);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));z-index:2}
-main{max-width:900px;margin:auto;padding:20px 16px 90px}
-@media(min-width:760px){nav{top:0;right:auto;width:190px;flex-direction:column;padding:20px 10px}main{margin-left:max(190px,calc(50% - 355px));padding:28px}}
+main{max-width:900px;margin:auto;padding:20px 16px 110px}
 button,input,select{font:inherit;color:var(--t);background:#1b1b36;border:1px solid var(--l);border-radius:10px;padding:9px 13px;min-width:0}
 button{cursor:pointer}
-.go,nav .on{background:linear-gradient(120deg,var(--p),var(--s))}
-nav button{border:0;background:none;white-space:nowrap;text-align:left}
+.go{background:linear-gradient(120deg,var(--p),var(--s))}
 .card{background:#121226cc;border:1px solid var(--l);border-radius:18px;padding:16px;margin-bottom:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
 .grid .card{margin:0}
@@ -32,6 +29,19 @@ nav button{border:0;background:none;white-space:nowrap;text-align:left}
 .bars i{display:block;background:linear-gradient(var(--a),var(--s));border-radius:6px 6px 0 0}
 #toast{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:12px;background:var(--p);padding:10px 16px;border-radius:12px;z-index:3}
 #toast:empty{display:none}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--l);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));z-index:2}
+nav div{display:grid;gap:6px}
+.bar{grid-template-columns:repeat(5,minmax(0,1fr))}
+.menu{display:none;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px}
+nav.open .menu{display:grid}
+nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:58px;padding:6px 2px;font-size:12px;line-height:1.3;border-radius:14px}
+nav button b{font-size:20px;font-weight:400}
+nav .on{background:linear-gradient(120deg,var(--p),var(--s))}
+@media(min-width:760px){nav{top:0;right:auto;width:190px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;padding:20px 10px}
+.bar,.menu{display:grid;grid-template-columns:1fr;margin:0}.menu{order:1}
+nav button{flex-direction:row;justify-content:flex-start;gap:10px;min-height:44px;flex-shrink:0;padding:8px 12px;font-size:15px}
+[data-a=more]{display:none}
+main{margin-left:max(190px,calc(50% - 355px));padding:28px}}
 </style>
 </head>
 <body>
@@ -94,12 +104,17 @@ Analytics(){const x=xp(),r=real(),done=S.tasks.filter(t=>t.done).length;
  <div class="card"><b>Badges</b>${[['First session',r.length],['Three-day streak',streak()>=3],['Ten hours focused',r.reduce((a,s)=>a+s.min,0)>=600]].map(([n,ok])=>`<div>${ok?'🏆':'🔒'} ${n}</div>`).join('')}</div>`},
 Settings(){return `<h1>Settings</h1><div class="card"><label>Daily goal (minutes) <input type="number" min="1" data-goal value="${S.goal}"></label><p class="m">Data stays in this browser.</p><div class="row"><button data-a="demo">Remove demo sessions</button><button data-a="export">Show my data</button></div><textarea id="out" hidden readonly style="width:100%;height:160px"></textarea></div>`}
 };
-function render(){$('nav').innerHTML=Object.keys(views).map(v=>`<button class="${v===page?'on':''}" data-a="nav" data-v="${v}">${v}</button>`).join('');$('main').innerHTML=views[page]();paint()}
+const ICON={Dashboard:'🏠',Focus:'⏱️',Planner:'📝',Habits:'✅',Blocker:'🚫',Analytics:'📊',Settings:'⚙️','AI Coach':'🤖','AI Plan':'🧠','Study Rooms':'👥',Account:'👤'},MAIN=['Dashboard','Focus','Planner','Blocker'];
+let more=false;
+function drawNav(){const btn=v=>`<button class="${v===page?'on':''}" data-a="nav" data-v="${v}"><b>${ICON[v]||'•'}</b>${v}</button>`;
+ $('nav').className=more?'open':'';
+ $('nav').innerHTML=`<div class="menu">${Object.keys(views).filter(v=>!MAIN.includes(v)).map(btn).join('')}</div><div class="bar">${MAIN.map(btn).join('')}<button class="${MAIN.includes(page)?'':'on'}" data-a="more" aria-expanded="${more}"><b>${more?'✖️':'☰'}</b>More</button></div>`}
+function render(){drawNav();$('main').innerHTML=views[page]();paint()}
 function paint(){const t=S.timer,T=total(),e=elapsed();if(t.start&&T&&e>=T)return finish();
  if(page==='Focus'){$('#time').textContent=fmt(T?T-e+999:e);$('#ring').style.background=`conic-gradient(var(--p) ${T?e/T*360:e/1000%60*6}deg,var(--card) 0)`}}
 const val=id=>$('#'+id).value.trim();
 const acts={
- nav:v=>{page=v;editing=0},quick:()=>{page='Focus';if(!S.timer.start)S.timer.start=Date.now()},
+ nav:v=>{page=v;editing=0;more=false},quick:()=>{page='Focus';if(!S.timer.start)S.timer.start=Date.now()},
  toggle:()=>{const t=S.timer;if(t.start){t.acc=elapsed();t.start=0}else t.start=Date.now()},
  reset:()=>{if(S.timer.mode==='watch')log(elapsed());Object.assign(S.timer,{start:0,acc:0,phase:'focus',cycle:1})},
  mode:v=>{if(S.timer.mode==='watch')log(elapsed());S.timer={mode:v,phase:'focus',cycle:1,start:0,acc:0}},
@@ -114,6 +129,7 @@ const acts={
  demo:()=>{S.sessions=real();toast('Demo sessions removed')}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+ if(a==='more'){more=!more;return drawNav()}
  if(a==='export'){const o=$('#out');o.hidden=false;o.value=JSON.stringify(S,null,2);return o.select()}
  acts[a](b.dataset.v);save();if(a!=='noise')render()});
 document.addEventListener('input',e=>{if(e.target.id==='note'){S.note=e.target.value;save()}});

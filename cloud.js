@@ -48,7 +48,7 @@ async function enter(id) {
 
 views['Study Rooms'] = () => {
   if (!user) return '<h1>Study rooms</h1><div class="card">Rooms ke liye Account tab se login karein.</div>';
-  if (room) return `<h1>${esc(room.name)}</h1>${room.is_private ? `<p>Invite code: <b>${room.code}</b></p>` : ''}
+  if (room) return `<h1>${esc(room.name)}</h1>${room.is_private ? `<p>Invite code: <b>${esc(room.code)}</b></p>` : ''}
     <div class="card"><div class="big" id="rt">00:00</div><button class="go" data-a="rstart">Start 25 min room session</button> <button data-a="rleave">Leave room</button></div>
     <div class="card"><b>Online (${people.length})</b>${people.map(p => `<div>${esc(p.name)}</div>`).join('')}</div>`;
   return `<h1>Study rooms</h1><div class="row"><input class="x" id="rn" placeholder="Room name"><label><input type="checkbox" id="rp"> Private</label><button class="go" data-a="rmake">Create room</button></div>
