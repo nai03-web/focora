@@ -72,6 +72,26 @@ jobs:
           }
           EOF
 
+          mkdir -p app/src/main/res/drawable app/src/main/res/values app/src/main/res/mipmap-anydpi-v26
+
+          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+          <group android:translateX="18" android:translateY="18" android:scaleX="1.5" android:scaleY="1.5">
+          <path android:pathData="M33.9,14.1 A14,14 0 1,0 38,24" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+          <path android:pathData="M24,32 V18 M18,24 L24,18 L30,24" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+          <path android:pathData="M33,13 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" android:fillColor="#FDE68A"/>
+          </group>
+          </vector>
+          EOF
+
+          cat > app/src/main/res/values/colors.xml <<'EOF'
+          <resources><color name="ic_bg">#6D4AE8</color></resources>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_bg"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>
+          EOF
+
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
@@ -84,7 +104,7 @@ jobs:
                   <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
                   <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /></intent>
               </queries>
-              <application android:allowBackup="false" android:label="Focora AI Pro" android:theme="@android:style/Theme.Material.NoActionBar">
+              <application android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:label="Focora AI Pro" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
                       <intent-filter>
@@ -121,7 +141,11 @@ jobs:
                   web.settings.javaScriptEnabled = true
                   web.settings.domStorageEnabled = true
                   web.webViewClient = object : WebViewClient() {
-                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "file"
+                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                      val u = request.url
+                      if (u.scheme == "https" && u.host == "whop.com") startActivity(Intent(Intent.ACTION_VIEW, u))
+                      return u.scheme != "file"
+                  }
                   }
                   web.webChromeClient = WebChromeClient()
                   web.addJavascriptInterface(Bridge(this), "Android")
