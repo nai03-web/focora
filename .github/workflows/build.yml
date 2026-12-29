@@ -51,9 +51,19 @@ jobs:
                   applicationId = "com.focora.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "2.0"
+                  versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+                  versionName = "6.0"
               }
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("focora.keystore")
+                      storePassword = "focora-sign"
+                      keyAlias = "focora"
+                      keyPassword = "focora-sign"
+                  }
+              }
+              buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("release") } }
+              lint { checkReleaseBuilds = false }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -74,7 +84,7 @@ jobs:
                   <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
                   <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /></intent>
               </queries>
-              <application android:label="Focora AI Pro" android:theme="@android:style/Theme.Material.NoActionBar">
+              <application android:allowBackup="false" android:label="Focora AI Pro" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
                       <intent-filter>
@@ -297,11 +307,22 @@ jobs:
           EOF
 
           sed -i 's#</body>#<script src="native.js"></script></body>#' app/src/main/assets/index.html
+          curl -sSfL -o sb.tgz https://registry.npmjs.org/@supabase/supabase-js/-/supabase-js-2.45.4.tgz
+          tar xzf sb.tgz package/dist/umd/supabase.js
+          echo "8596965fe918e656600a1b568d3a168f5c0d3d22a600886bb6f44a6555db01e7  package/dist/umd/supabase.js" | sha256sum -c
+          cp package/dist/umd/supabase.js app/src/main/assets/
+          sed -i 's#https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js#supabase.js#' app/src/main/assets/index.html
+      - name: Add signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Secret KEYSTORE_B64 is missing"; exit 1; }
+          echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/focora.keystore
       - name: Build APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
       - name: Publish APK to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Focora.apk
+          cp app/build/outputs/apk/release/app-release.apk Focora.apk
           gh release create "build-${{ github.run_number }}" Focora.apk --title "Focora build ${{ github.run_number }}" --notes "Android APK"
